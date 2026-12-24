@@ -159,6 +159,14 @@ enum SleepAssertionMonitor {
     }
 
     static func evaluate() -> Status {
+        if PowerStateMonitor.isSleepDisabled() {
+            return Status(
+                blocked: true,
+                reason: "Turning keep-awake off so hibernate can start",
+                suggestedWaitSeconds: 8
+            )
+        }
+
         let output = runPmsetAssertions()
         guard let listed = listedAssertions(from: output) else {
             return Status(blocked: false, reason: nil, suggestedWaitSeconds: nil)

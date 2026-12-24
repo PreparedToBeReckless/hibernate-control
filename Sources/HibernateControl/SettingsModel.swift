@@ -15,6 +15,11 @@ final class SettingsModel: ObservableObject {
     @Published var hotKeyDisplayString: String
     @Published var backgroundAgentRunning: Bool = false
     @Published var privilegedHelperReady: Bool = false
+    @Published var keepAwakeActive: Bool = false
+    @Published var keepAwakeStatus: String = "Computer can sleep normally"
+    @Published var cleanModeActive: Bool = false
+    @Published var cleanModeStatus: String = "Screen and keyboard are unlocked"
+    @Published var cleanModeNeedsAccessibility: Bool = false
 
     private var captureMonitor: Any?
     private var capturePanel: NSPanel?
@@ -26,6 +31,7 @@ final class SettingsModel: ObservableObject {
         keepAwakeOnPowerAdapter = store.keepAwakeOnPowerAdapter
         ejectDrivesBeforeHibernate = store.ejectDrivesBeforeHibernate
         hotKeyDisplayString = store.hotKeyDisplayString()
+        refreshSessionButtons()
     }
 
     func persist() {
@@ -51,10 +57,27 @@ final class SettingsModel: ObservableObject {
     func hibernateNow() {
         guard hibernateEnabled else { return }
         BackgroundAgentManager.ensureRunning()
-        HibernateRunner.trigger(
-            restoreAfterWake: restoreAfterWake,
-            ejectDrives: ejectDrivesBeforeHibernate
-        )
+        SessionActions.hibernate()
+    }
+
+    func toggleKeepAwake() {
+        BackgroundAgentManager.ensureRunning()
+        KeepAwakeController.shared.toggle()
+    }
+
+    func toggleCleanMode() {
+        BackgroundAgentManager.ensureRunning()
+        CleanModeController.shared.toggle()
+    }
+
+    func refreshSessionButtons() {
+        keepAwakeActive = KeepAwakeController.shared.isActive
+        keepAwakeStatus = KeepAwakeController.shared.statusText
+        cleanModeActive = CleanModeController.shared.isActive
+        cleanModeStatus = CleanModeController.shared.statusText
+        cleanModeNeedsAccessibility = CleanModeController.shared.needsAccessibility
+        privilegedHelperReady = PrivilegedHelperManager.isReady
+        backgroundAgentRunning = BackgroundAgentManager.isBackgroundServiceActive()
     }
 
     func hideToMenuBar() {
@@ -79,6 +102,7 @@ final class SettingsModel: ObservableObject {
     func refreshBackgroundStatus() {
         backgroundAgentRunning = BackgroundAgentManager.isBackgroundServiceActive()
         privilegedHelperReady = PrivilegedHelperManager.isReady
+        refreshSessionButtons()
     }
 
     func setKeepAwakeOnPowerAdapter(_ enabled: Bool) {
@@ -149,5 +173,27 @@ final class SettingsModel: ObservableObject {
         }
         capturePanel?.close()
         capturePanel = nil
+    }
+}
+
+enum SessionActions {
+    static func hibernate() {
+        let store = SettingsStore.shared
+        guard store.hibernateEnabled else { return }
+        CleanModeController.shared.stop()
+        KeepAwakeController.shared.releaseForHibernate {
+            HibernateRunner.trigger(
+                restoreAfterWake: store.restoreAfterWake,
+                ejectDrives: store.ejectDrivesBeforeHibernate
+            )
+        }
+    }
+
+    static func toggleKeepAwake() {
+        KeepAwakeController.shared.toggle()
+    }
+
+    static func toggleCleanMode() {
+        CleanModeController.shared.toggle()
     }
 }

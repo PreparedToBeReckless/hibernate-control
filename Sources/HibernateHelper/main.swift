@@ -34,19 +34,52 @@ final class HelperImplementation: NSObject, HibernateHelperProtocol {
             reply(false, "Unsupported AC sleep value")
             return
         }
+        let result = runPmset(["-c", "sleep", String(minutes)])
+        reply(result.0, result.1)
+    }
 
+    func setSleepDisabled(_ disabled: Bool, with reply: @escaping (Bool, String?) -> Void) {
+        let result = runPmset(["-a", "disablesleep", disabled ? "1" : "0"])
+        reply(result.0, result.1)
+    }
+
+    func restoreNormalSleep(with reply: @escaping (Bool, String?) -> Void) {
+        let commands = [
+            ["-a", "disablesleep", "0"],
+            ["-a", "hibernatemode", "3"],
+            ["-b", "hibernatemode", "3"],
+            ["-c", "hibernatemode", "3"],
+            ["-a", "standby", "1"],
+            ["-a", "autopoweroff", "1"],
+            ["-a", "powernap", "1"],
+            ["-a", "womp", "1"],
+        ]
+        for command in commands {
+            let result = runPmset(command)
+            if !result.0 {
+                reply(result.0, result.1)
+                return
+            }
+        }
+        reply(true, nil)
+    }
+
+    private func runPmset(_ arguments: [String]) -> (Bool, String?) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        process.arguments = ["-c", "sleep", String(minutes)]
+        process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = Pipe()
 
         do {
             try process.run()
             process.waitUntilExit()
-            reply(process.terminationStatus == 0, process.terminationStatus == 0 ? nil : "pmset failed")
+            if process.terminationStatus == 0 {
+                return (true, nil)
+            }
+            return (false, "pmset \(arguments.joined(separator: " ")) failed")
         } catch {
-            reply(false, error.localizedDescription)
+            return (false, error.localizedDescription)
         }
     }
 

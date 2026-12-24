@@ -4,6 +4,40 @@ enum PowerSettingsRunner {
     private static let logPath = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/HibernateControl/power.log")
 
+    static func setSleepDisabled(_ disabled: Bool, completion: ((Bool) -> Void)?) {
+        DispatchQueue.main.async {
+            let label = disabled ? "disable system sleep" : "restore system sleep"
+            PrivilegedHelperManager.setSleepDisabled(disabled) { success in
+                if success {
+                    appendLog(label: label, command: "/usr/bin/pmset -a disablesleep \(disabled ? 1 : 0)", success: true)
+                    completion?(true)
+                    return
+                }
+                NSLog("Hibernate Control: helper \(label) failed, falling back to admin prompt")
+                runAdminCommand(
+                    "/usr/bin/pmset -a disablesleep \(disabled ? 1 : 0)",
+                    label: label
+                ) { success in
+                    completion?(success && PowerStateMonitor.isSleepDisabled() == disabled)
+                }
+            }
+        }
+    }
+
+    static func restoreNormalSleepAfterWake() {
+        PrivilegedHelperManager.restoreNormalSleep { success in
+            if success {
+                appendLog(label: "restore normal sleep after wake", command: "pmset restore hibernatemode 3", success: true)
+                return
+            }
+            NSLog("Hibernate Control: helper wake restore failed, falling back to admin prompt")
+            runAdminCommand(
+                "/usr/bin/pmset -a disablesleep 0; /usr/bin/pmset -a hibernatemode 3; /usr/bin/pmset -b hibernatemode 3; /usr/bin/pmset -c hibernatemode 3; /usr/bin/pmset -a standby 1; /usr/bin/pmset -a autopoweroff 1; /usr/bin/pmset -a powernap 1; /usr/bin/pmset -a womp 1",
+                label: "restore normal sleep after wake"
+            )
+        }
+    }
+
     static func setKeepAwakeOnPowerAdapter(_ enabled: Bool) {
         DispatchQueue.main.async {
             let minutes = enabled ? 0 : 10
@@ -74,7 +108,7 @@ enum PowerSettingsRunner {
         }
     }
 
-    private static func runAdminCommand(_ command: String, label: String) {
+    private static func runAdminCommand(_ command: String, label: String, completion: ((Bool) -> Void)? = nil) {
         do {
             try FileManager.default.createDirectory(
                 at: logPath.deletingLastPathComponent(),
@@ -85,9 +119,11 @@ enum PowerSettingsRunner {
                 if !success {
                     NSLog("Hibernate Control: \(label) admin fallback failed")
                 }
+                completion?(success)
             }
         } catch {
             NSLog("Hibernate Control: \(label) setup failed: \(error)")
+            completion?(false)
         }
     }
 }

@@ -1,0 +1,227 @@
+import AppKit
+import Combine
+import Foundation
+
+final class KeepAwakeController: ObservableObject {
+    static let shared = KeepAwakeController()
+
+    @Published private(set) var isActive = false
+    @Published private(set) var statusText = "Computer can sleep normally"
+
+    private var caffeinateProcess: Process?
+    private var watchdog: Timer?
+    private var releasingForHibernate = false
+
+    private init() {}
+
+    func restorePersistedState() {
+        if SettingsStore.shared.keepAwakeActive {
+            enable(persist: false)
+        } else if SettingsStore.shared.sleepDisabledByApp {
+            disable(persist: false, completion: nil)
+        }
+    }
+
+    func toggle() {
+        if isActive {
+            disable(persist: true, completion: nil)
+        } else {
+            enable(persist: true)
+        }
+    }
+
+    func enable(persist: Bool) {
+        releasingForHibernate = false
+        startCaffeinate()
+        PowerSettingsRunner.setSleepDisabled(true) { [weak self] success in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if success {
+                    SettingsStore.shared.sleepDisabledByApp = true
+                    self.isActive = true
+                    self.statusText = "Awake with lid closed — caffeinate + sleep disabled"
+                    if persist {
+                        SettingsStore.shared.keepAwakeActive = true
+                    }
+                    self.startWatchdog()
+                    NSLog("Hibernate Control: keep-awake enabled")
+                } else {
+                    self.stopCaffeinate()
+                    self.isActive = false
+                    self.statusText = "Could not disable lid-close sleep"
+                    NSLog("Hibernate Control: keep-awake failed to set disablesleep")
+                }
+                SettingsModel.shared.refreshSessionButtons()
+            }
+        }
+    }
+
+    func disable(persist: Bool, completion: (() -> Void)?) {
+        stopWatchdog()
+        stopCaffeinate()
+        PowerSettingsRunner.setSleepDisabled(false) { [weak self] success in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if success {
+                    SettingsStore.shared.sleepDisabledByApp = false
+                }
+                self.isActive = false
+                self.statusText = success
+                    ? "Computer can sleep normally"
+                    : "Keep-awake stopped, but sleep restore failed"
+                if persist {
+                    SettingsStore.shared.keepAwakeActive = false
+                }
+                SettingsModel.shared.refreshSessionButtons()
+                NSLog("Hibernate Control: keep-awake disabled (sleep restore \(success))")
+                completion?()
+            }
+        }
+    }
+
+    func releaseForHibernate(completion: @escaping () -> Void) {
+        releasingForHibernate = true
+        let wasActive = isActive || SettingsStore.shared.keepAwakeActive || SettingsStore.shared.sleepDisabledByApp
+        if !wasActive && !PowerStateMonitor.isSleepDisabled() && caffeinateProcess == nil {
+            completion()
+            return
+        }
+
+        NSLog("Hibernate Control: releasing keep-awake before hibernate")
+        disable(persist: true) {
+            self.waitUntilSleepAllowed(attemptsLeft: 20, completion: completion)
+        }
+    }
+
+    func prepareForTermination(completion: (() -> Void)? = nil) {
+        stopWatchdog()
+        stopCaffeinate()
+        isActive = false
+        guard SettingsStore.shared.sleepDisabledByApp else {
+            completion?()
+            return
+        }
+        PowerSettingsRunner.setSleepDisabled(false) { success in
+            if success {
+                SettingsStore.shared.sleepDisabledByApp = false
+            }
+            completion?()
+        }
+    }
+
+    private func waitUntilSleepAllowed(attemptsLeft: Int, completion: @escaping () -> Void) {
+        let stillBlocked = PowerStateMonitor.isSleepDisabled()
+            || PowerStateMonitor.hasCaffeinateAssertion()
+            || caffeinateProcess?.isRunning == true
+        if !stillBlocked || attemptsLeft <= 0 {
+            if stillBlocked {
+                NSLog("Hibernate Control: sleep still blocked after keep-awake release")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: completion)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            self.waitUntilSleepAllowed(attemptsLeft: attemptsLeft - 1, completion: completion)
+        }
+    }
+
+    private func startCaffeinate() {
+        stopCaffeinate()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+        process.arguments = ["-ims", "-w", String(ProcessInfo.processInfo.processIdentifier)]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            caffeinateProcess = process
+            NSLog("Hibernate Control: caffeinate started pid \(process.processIdentifier)")
+        } catch {
+            NSLog("Hibernate Control: failed to start caffeinate: \(error)")
+        }
+    }
+
+    private func stopCaffeinate() {
+        guard let process = caffeinateProcess else { return }
+        if process.isRunning {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        caffeinateProcess = nil
+        NSLog("Hibernate Control: caffeinate stopped")
+    }
+
+    private func startWatchdog() {
+        stopWatchdog()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.watchdogTick()
+        }
+        if let watchdog {
+            RunLoop.main.add(watchdog, forMode: .common)
+        }
+    }
+
+    private func stopWatchdog() {
+        watchdog?.invalidate()
+        watchdog = nil
+    }
+
+    private func watchdogTick() {
+        guard isActive, !releasingForHibernate else { return }
+        if caffeinateProcess?.isRunning != true {
+            NSLog("Hibernate Control: caffeinate died, restarting")
+            startCaffeinate()
+        }
+        if !PowerStateMonitor.isSleepDisabled() {
+            NSLog("Hibernate Control: SleepDisabled cleared unexpectedly, restoring")
+            PowerSettingsRunner.setSleepDisabled(true, completion: nil)
+        }
+    }
+}
+
+enum PowerStateMonitor {
+    static func pmsetOutput(_ arguments: [String]) -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = arguments
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8) ?? ""
+        } catch {
+            return ""
+        }
+    }
+
+    static func isSleepDisabled() -> Bool {
+        let output = pmsetOutput(["-g"])
+        for line in output.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("SleepDisabled") {
+                return trimmed.split(whereSeparator: { $0.isWhitespace }).last == "1"
+            }
+        }
+        return false
+    }
+
+    static func currentHibernateMode() -> Int? {
+        let output = pmsetOutput(["-g"])
+        for line in output.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("hibernatemode") {
+                return Int(trimmed.split(whereSeparator: { $0.isWhitespace }).last ?? "")
+            }
+        }
+        return nil
+    }
+
+    static func hasCaffeinateAssertion() -> Bool {
+        let output = pmsetOutput(["-g", "assertions"])
+        return output.localizedCaseInsensitiveContains("caffeinate")
+            || output.contains("Hibernate Control keep-awake")
+    }
+}

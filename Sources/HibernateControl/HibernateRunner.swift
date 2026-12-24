@@ -88,17 +88,19 @@ enum HibernateRunner {
 
         let restoreBlock = restoreAfterWake ? """
         echo "=== $(date) wake restore ===" >> "$LOG"
-        pmset -a hibernatemode 3 >> "$LOG" 2>&1
-        pmset -b hibernatemode 3 >> "$LOG" 2>&1
-        pmset -c hibernatemode 3 >> "$LOG" 2>&1
-        pmset -a standby 1 >> "$LOG" 2>&1
-        pmset -a autopoweroff 1 >> "$LOG" 2>&1
-        pmset -a powernap 1 >> "$LOG" 2>&1
-        pmset -a womp 1 >> "$LOG" 2>&1
+        pmset -a disablesleep 0 >> "$LOG" 2>&1 || true
+        pmset -a hibernatemode 3 >> "$LOG" 2>&1 || true
+        pmset -b hibernatemode 3 >> "$LOG" 2>&1 || true
+        pmset -c hibernatemode 3 >> "$LOG" 2>&1 || true
+        pmset -a standby 1 >> "$LOG" 2>&1 || true
+        pmset -a autopoweroff 1 >> "$LOG" 2>&1 || true
+        pmset -a powernap 1 >> "$LOG" 2>&1 || true
+        pmset -a womp 1 >> "$LOG" 2>&1 || true
         pkill -SIGCONT grok-macos-aarch64 2>/dev/null || true
         launchctl kickstart -k system/com.apple.AirPlayXPCHelper 2>/dev/null || true
         killall Finder 2>/dev/null || true
         """ : """
+        pmset -a disablesleep 0 >> "$LOG" 2>&1 || true
         pkill -SIGCONT grok-macos-aarch64 2>/dev/null || true
         """
 
@@ -140,13 +142,14 @@ enum HibernateRunner {
 
         echo "=== $(date) hibernate start ===" >> "$LOG"
         pmset -g ps >> "$LOG" 2>&1 || true
+        pmset -a disablesleep 0 >> "$LOG" 2>&1 || true
         pause_sleep_blockers
         /usr/bin/tmutil stopbackup >> "$LOG" 2>&1 || true
         \(ejectBlock)
         apply_hibernate_settings
         pmset -g custom | grep hibernatemode >> "$LOG" 2>&1 || true
         sleep 2
-        pmset sleepnow >> "$LOG" 2>&1
+        pmset sleepnow >> "$LOG" 2>&1 || true
         sleep 15
         \(restoreBlock)
         echo "=== $(date) hibernate end ===" >> "$LOG"

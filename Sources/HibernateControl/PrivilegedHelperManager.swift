@@ -53,6 +53,27 @@ enum PrivilegedHelperManager {
     }
 
     static func setACSleepTimer(minutes: Int, completion: @escaping (Bool) -> Void) {
+        runHelperCommand(completion: completion) { helper, reply in
+            helper.setACSleepTimer(minutes: minutes, with: reply)
+        }
+    }
+
+    static func setSleepDisabled(_ disabled: Bool, completion: @escaping (Bool) -> Void) {
+        runHelperCommand(completion: completion) { helper, reply in
+            helper.setSleepDisabled(disabled, with: reply)
+        }
+    }
+
+    static func restoreNormalSleep(completion: @escaping (Bool) -> Void) {
+        runHelperCommand(completion: completion) { helper, reply in
+            helper.restoreNormalSleep(with: reply)
+        }
+    }
+
+    private static func runHelperCommand(
+        completion: @escaping (Bool) -> Void,
+        invoke: @escaping (HibernateHelperProtocol, @escaping (Bool, String?) -> Void) -> Void
+    ) {
         ensureReady { ready in
             guard ready else {
                 completion(false)
@@ -64,9 +85,9 @@ enum PrivilegedHelperManager {
                     completion(false)
                     return
                 }
-                helper.setACSleepTimer(minutes: minutes) { success, message in
+                invoke(helper) { success, message in
                     if let message, !message.isEmpty {
-                        NSLog("Hibernate Control: helper pmset error: \(message)")
+                        NSLog("Hibernate Control: helper error: \(message)")
                     }
                     close()
                     completion(success)

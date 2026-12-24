@@ -1,16 +1,18 @@
 # Hibernate Control
 
-A native macOS menu bar app that triggers **deep hibernate on demand** — independent of closing the lid. Built from a custom `pmset` workflow (originally an iCloud Shortcut) and packaged as a proper Swift app with settings, a global keyboard shortcut, and a one-time privileged helper.
+A native macOS menu bar app for **deep hibernate**, **lid-closed keep-awake**, and **screen/keyboard lock**. Built from a custom `pmset` workflow and packaged as a Swift app with settings, global shortcuts, and a one-time privileged helper.
 
 ![Hibernate Control app icon](Resources/AppIcon-1024.png)
 
 ## What it does
 
+- **Keep Awake** — large glowing button that holds the Mac awake with `caffeinate -ims` and disables lid-close sleep, so encodes keep running with the lid open or closed
+- **Screen & Keyboard Lock** — turns the displays off and blocks keyboard/trackpad input until the unlock shortcut
 - **Hibernate now** via global keyboard shortcut or menu bar
-- **Normal lid-close sleep** stays separate (optional restore to `hibernatemode 3` after wake)
-- **One-time password** to install a privileged helper — no password on every hibernate after that
-- **Countdown popup** when macOS AC power cooldown (`acwakelinger`) blocks immediate re-hibernate
-- **Menu bar moon icon** keeps the shortcut alive after you close Settings
+- **Normal lid-close sleep** stays separate when Keep Awake is off (optional restore to `hibernatemode 3` after wake)
+- **One-time password** to install a privileged helper — no password on every power change after that
+- **Countdown popup** when macOS cooldown or leftover keep-awake state would block hibernate
+- **Menu bar moon icon** keeps the shortcuts alive after you close Settings
 
 ## Download
 
@@ -21,35 +23,53 @@ A native macOS menu bar app that triggers **deep hibernate on demand** — indep
 3. Open the app from Applications
 4. Configure settings, then close the window — the app stays in the menu bar
 
-On first hibernate, macOS will ask for your password **once** to install the privileged helper. After that, hibernates are passwordless.
+On first hibernate or Keep Awake use, macOS will ask for your password **once** to install the privileged helper. After that, power changes are passwordless.
+
+Screen & Keyboard Lock also needs **Accessibility** permission: System Settings → Privacy & Security → Accessibility → Hibernate Control.
 
 ## Settings
 
 | Option | Description |
 |--------|-------------|
-| **Enable hibernate** | Master on/off for shortcut and hibernate actions |
+| **Keep Awake** | Holds `caffeinate -ims` and `pmset disablesleep 1` so the Mac stays awake, including with the lid closed |
+| **Screen & Keyboard Lock** | Sleeps the displays and locks input. Encoding continues. Unlock with the same shortcut |
+| **Enable hibernate** | Master on/off for the hibernate shortcut and Hibernate Now |
 | **Restore normal sleep after wake** | Returns to `hibernatemode 3` after shortcut hibernate so lid-close stays standard sleep |
 | **Eject external drives** | Safely ejects USB, Thunderbolt, and SD volumes before hibernating |
 | **Keep awake on power adapter** | Sets `pmset -c sleep 0` while plugged in |
 | **Start on login** | Launches hidden to the menu bar at login |
-| **Keyboard shortcut** | Default: Control + Option + Command + `\` |
+
+### Keyboard shortcuts
+
+These three sit in a row on the keyboard:
+
+| Action | Shortcut |
+|--------|----------|
+| **Keep Awake** on/off | Control + Option + Command + `[` |
+| **Hibernate** | Control + Option + Command + `\` |
+| **Screen & Keyboard Lock** on/off | Control + Option + Command + `]` |
+
+Hibernate automatically turns Keep Awake and Screen & Keyboard Lock off first, then waits until sleep is allowed again.
 
 ### Window & service controls
 
 - **Cmd+Q** or red close button — hides Settings; app keeps running in menu bar
-- **Stop Background Service** — disables menu bar icon and shortcut; Settings stays open
-- **Restart App** — re-enables menu bar and shortcut
+- **Stop Background Service** — disables menu bar icon and shortcuts; Settings stays open
+- **Restart App** — re-enables menu bar and shortcuts
 - **Quit App** — fully exits
+
+Restart and shutdown are allowed to quit the app, so macOS should not ask you to try again.
 
 ## How hibernate works
 
 When triggered, the app:
 
-1. Pauses known sleep-blocking processes (e.g. Grok agent, AMP agents)
-2. Sets `hibernatemode 25` and disables standby/power nap
-3. Waits for AC power cooldown if needed (with on-screen countdown)
-4. Runs `pmset sleepnow`
-5. Optionally restores `hibernatemode 3` after wake
+1. Unlocks the screen/keyboard and turns Keep Awake off
+2. Waits until sleep is no longer disabled and post-wake cooldown has passed
+3. Pauses known sleep-blocking processes (e.g. Grok agent, AMP agents)
+4. Sets `hibernatemode 25` and disables standby/power nap
+5. Runs `pmset sleepnow`
+6. Optionally restores `hibernatemode 3` after wake, and restores again from the app if needed
 
 Logs: `~/Library/Logs/HibernateControl/hibernate.log`
 
@@ -80,7 +100,7 @@ Outputs:
 ## Project structure
 
 ```
-Sources/HibernateControl/   Main app (settings UI, menu bar, hotkey)
+Sources/HibernateControl/   Main app (settings UI, menu bar, hotkeys, keep-awake, clean mode)
 Sources/HibernateHelper/    Privileged helper (root pmset execution)
 Sources/Shared/             XPC protocol shared by app and helper
 Resources/                  App icon (.icns)
@@ -91,17 +111,23 @@ build-dmg.sh                Package DMG for distribution
 ## Troubleshooting
 
 **Shortcut not working after boot**  
-Wait ~30 seconds after login, or open Settings once and close it. The app re-registers the hotkey on a schedule after login launch.
+Wait ~30 seconds after login, or open Settings once and close it. The app re-registers the hotkeys on a schedule after login launch.
+
+**Keep Awake does not survive lid close**  
+`caffeinate` alone cannot block lid-close sleep. Hibernate Control also sets `SleepDisabled` through the privileged helper. Check Settings for helper status.
+
+**Screen & Keyboard Lock does nothing**  
+Grant Accessibility access, then quit and reopen Hibernate Control. Unlock with Control + Option + Command + `]`.
 
 **Second hibernate only sleeps (not full hibernate)**  
 macOS enforces a cooldown after wake before another full hibernate will stick. On battery this is about **2 minutes** (`hibernate user wake`); on AC it is shorter (`acwakelinger`). The countdown popup waits for this automatically — let it finish, or cancel and retry later.
 
 **Privileged helper not installed**  
-Check Settings for the orange/green helper status. First hibernate prompts for your password once to install.
+Check Settings for the orange/green helper status. First power change prompts for your password once to install.
 
 **Move app to Applications**  
 Use **Quit App** before copying to `/Applications`, then toggle **Start on login** off and on to refresh the Launch Agent path.
 
 ## License
 
-Personal utility project. Use at your own risk — hibernate affects power state and open work.
+Personal utility project. Use at your own risk — hibernate and keep-awake affect power state and open work.

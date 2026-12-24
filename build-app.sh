@@ -37,7 +37,10 @@ swiftc -O \
   "$SHARED_SOURCES_DIR/HibernateHelperProtocol.swift" \
   "$SOURCES_DIR"/*.swift \
   -framework AppKit \
+  -framework ApplicationServices \
   -framework Carbon \
+  -framework CoreGraphics \
+  -framework IOKit \
   -framework ServiceManagement \
   -framework SwiftUI
 

@@ -2,16 +2,19 @@ import AppKit
 import Carbon
 
 final class HotKeyManager {
-    private var hotKeyRef: EventHotKeyRef?
+    struct Registration {
+        let id: UInt32
+        var binding: HotKeyBinding
+        let callback: () -> Void
+        var ref: EventHotKeyRef?
+    }
+
     private var handlerRef: EventHandlerRef?
-    private let callback: () -> Void
-    private let hotKeyID = EventHotKeyID(signature: OSType(0x4849424E), id: 1) // 'HIBN'
     private var eventHandler: EventHandlerUPP!
-    private var currentBinding = HotKeyBinding(keyCode: 0, modifierFlags: 0)
+    private var registrations: [UInt32: Registration] = [:]
+    private let signature = OSType(0x4849424E) // 'HIBN'
 
-    init(callback: @escaping () -> Void) {
-        self.callback = callback
-
+    init() {
         eventHandler = { _, event, userData -> OSStatus in
             guard let userData else { return OSStatus(eventNotHandledErr) }
             let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
@@ -26,40 +29,58 @@ final class HotKeyManager {
                 &receivedID
             )
             if status == noErr,
-               receivedID.signature == manager.hotKeyID.signature,
-               receivedID.id == manager.hotKeyID.id {
+               receivedID.signature == manager.signature,
+               let registration = manager.registrations[receivedID.id] {
                 DispatchQueue.main.async {
-                    NSLog("Hibernate Control: hotkey pressed")
-                    manager.callback()
+                    NSLog("Hibernate Control: hotkey \(receivedID.id) pressed")
+                    registration.callback()
                 }
             }
             return noErr
         }
-
         installHandler()
     }
 
     deinit {
-        unregister()
+        unregisterAll()
         if let handlerRef {
             RemoveEventHandler(handlerRef)
         }
     }
 
-    func apply(binding: HotKeyBinding) {
-        currentBinding = binding
-        reregister()
+    func set(_ id: UInt32, binding: HotKeyBinding?, callback: @escaping () -> Void) {
+        unregister(id)
+        guard let binding, binding.keyCode != 0 else {
+            registrations.removeValue(forKey: id)
+            return
+        }
+        registrations[id] = Registration(id: id, binding: binding, callback: callback, ref: nil)
+        register(id)
     }
 
     func reregister() {
-        unregister()
-        guard currentBinding.keyCode != 0 else { return }
+        let ids = Array(registrations.keys)
+        for id in ids {
+            unregister(id)
+            register(id)
+        }
+    }
 
-        let flags = NSEvent.ModifierFlags(rawValue: currentBinding.modifierFlags)
+    func unregisterAll() {
+        for id in Array(registrations.keys) {
+            unregister(id)
+        }
+        registrations.removeAll()
+    }
+
+    private func register(_ id: UInt32) {
+        guard var registration = registrations[id] else { return }
+        let flags = NSEvent.ModifierFlags(rawValue: registration.binding.modifierFlags)
         let modifiers = HotKeyFormatter.carbonModifiers(from: flags)
         var ref: EventHotKeyRef?
+        let hotKeyID = EventHotKeyID(signature: signature, id: id)
         let status = RegisterEventHotKey(
-            UInt32(currentBinding.keyCode),
+            UInt32(registration.binding.keyCode),
             modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
@@ -67,14 +88,24 @@ final class HotKeyManager {
             &ref
         )
         if status == noErr {
-            hotKeyRef = ref
+            registration.ref = ref
+            registrations[id] = registration
             NSLog(
-                "Hibernate Control: registered hotkey key=\(currentBinding.keyCode) modifiers=\(modifiers) (\(HotKeyFormatter.displayString(for: currentBinding)))"
+                "Hibernate Control: registered hotkey id=\(id) \(HotKeyFormatter.displayString(for: registration.binding))"
             )
         } else {
             NSLog(
-                "Hibernate Control: failed to register hotkey key=\(currentBinding.keyCode) modifiers=\(modifiers) status=\(status)"
+                "Hibernate Control: failed to register hotkey id=\(id) status=\(status)"
             )
+        }
+    }
+
+    private func unregister(_ id: UInt32) {
+        guard var registration = registrations[id] else { return }
+        if let ref = registration.ref {
+            UnregisterEventHotKey(ref)
+            registration.ref = nil
+            registrations[id] = registration
         }
     }
 
@@ -96,11 +127,24 @@ final class HotKeyManager {
             NSLog("Hibernate Control: InstallEventHandler failed status=\(status)")
         }
     }
+}
 
-    private func unregister() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
-        }
-    }
+enum SessionHotKey {
+    static let hibernate: UInt32 = 1
+    static let keepAwake: UInt32 = 2
+    static let cleanMode: UInt32 = 3
+
+    static let keepAwakeBinding = HotKeyBinding(
+        keyCode: 33, // [
+        modifierFlags: HotKeyFormatter.normalizedModifiers(
+            from: NSEvent.ModifierFlags([.control, .option, .command]).rawValue
+        ).rawValue
+    )
+
+    static let cleanModeBinding = HotKeyBinding(
+        keyCode: 30, // ]
+        modifierFlags: HotKeyFormatter.normalizedModifiers(
+            from: NSEvent.ModifierFlags([.control, .option, .command]).rawValue
+        ).rawValue
+    )
 }

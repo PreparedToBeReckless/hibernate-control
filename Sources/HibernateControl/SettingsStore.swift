@@ -27,6 +27,8 @@ final class SettingsStore {
         static let ejectDrivesBeforeHibernate = "ejectDrivesBeforeHibernate"
         static let backgroundServiceActive = "backgroundServiceActive"
         static let allowTermination = "allowTermination"
+        static let keepAwakeActive = "keepAwakeActive"
+        static let sleepDisabledByApp = "sleepDisabledByApp"
     }
 
     func setAllowTermination(_ allowed: Bool) {
@@ -90,6 +92,16 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.ejectDrivesBeforeHibernate) }
     }
 
+    var keepAwakeActive: Bool {
+        get { defaults.bool(forKey: Keys.keepAwakeActive) }
+        set { defaults.set(newValue, forKey: Keys.keepAwakeActive) }
+    }
+
+    var sleepDisabledByApp: Bool {
+        get { defaults.bool(forKey: Keys.sleepDisabledByApp) }
+        set { defaults.set(newValue, forKey: Keys.sleepDisabledByApp) }
+    }
+
     var backgroundServiceActive: Bool {
         get {
             if defaults.object(forKey: Keys.backgroundServiceActive) == nil { return true }
@@ -106,6 +118,7 @@ final class SettingsStore {
 enum HotKeyFormatter {
     private static let keyNames: [UInt16: String] = [
         49: "Space", 36: "Return", 53: "Escape", 44: "/", 42: "\\",
+        33: "[", 30: "]",
         4: "H", 0: "A", 1: "S", 2: "D", 3: "F", 5: "G",
         12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T",
     ]

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -16,7 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var screenUnlockObserver: NSObjectProtocol?
     private var stopServiceObserver: NSObjectProtocol?
     private var startServiceObserver: NSObjectProtocol?
+    private var powerOffObserver: NSObjectProtocol?
     private var wakeRewireWorkItem: DispatchWorkItem?
+    private var systemPoweringOff = false
+    private var terminationCleanupStarted = false
+    private var terminationReplied = false
 
     init(loginLaunch: Bool) {
         self.loginLaunch = loginLaunch
@@ -24,19 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if BackgroundAgentManager.isOtherInstanceRunning() {
-            BackgroundAgentManager.requestShowSettings()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                NSApp.terminate(nil)
-            }
-            return
-        }
-
         installAppMenu()
         if BackgroundAgentManager.isBackgroundServiceActive() {
             startBackgroundService()
         }
         installHotKeyRefreshObservers()
+        KeepAwakeController.shared.restorePersistedState()
 
         showSettingsObserver = DistributedNotificationCenter.default().addObserver(
             forName: BackgroundAgentManager.showSettingsNotification,
@@ -93,19 +91,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if BackgroundAgentManager.consumeTerminationAllowed() {
-            return .terminateNow
+        if systemPoweringOff || isSystemInitiatedQuit() || BackgroundAgentManager.consumeTerminationAllowed() {
+            return beginTerminationCleanup()
         }
         if BackgroundAgentManager.isBackgroundServiceActive() {
             hideSettingsWindow()
             return .terminateCancel
         }
-        return .terminateNow
+        return beginTerminationCleanup()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        CleanModeController.shared.prepareForTermination()
+        KeepAwakeController.shared.prepareForTermination()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         presentSettingsWindow()
         return true
+    }
+
+    private func beginTerminationCleanup() -> NSApplication.TerminateReply {
+        if terminationCleanupStarted {
+            return .terminateLater
+        }
+        terminationCleanupStarted = true
+        ProcessInfo.processInfo.enableSuddenTermination()
+        CleanModeController.shared.prepareForTermination()
+        KeepAwakeController.shared.prepareForTermination { [weak self] in
+            self?.replyToTermination()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.replyToTermination()
+        }
+        return .terminateLater
+    }
+
+    private func replyToTermination() {
+        guard !terminationReplied else { return }
+        terminationReplied = true
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    private func isSystemInitiatedQuit() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        let quitReasonKeyword = AEKeyword(0x7768793F) // 'why?'
+        let reason = event.attributeDescriptor(forKeyword: quitReasonKeyword)?.enumCodeValue
+        switch reason {
+        case 0x71756961, // 'quia' quit all
+             0x73687574, // 'shut' shut down
+             0x72657374, // 'rest' restart
+             0x726C676F, // 'rlgo' really log out
+             0x6C6F676F: // 'logo' log out
+            return true
+        default:
+            return false
+        }
     }
 
     private func presentSettingsWindow() {
@@ -129,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSWindow(contentViewController: hosting)
         window.title = "Hibernate Control"
         window.styleMask = [.titled, .closable, .miniaturizable]
-        window.setContentSize(NSSize(width: 480, height: 580))
+        window.setContentSize(NSSize(width: 520, height: 760))
         window.center()
         window.isReleasedWhenClosed = false
         window.level = .floating
@@ -156,14 +197,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             rewireStatusItemButton()
         }
-        registerHotKey()
+        registerHotKeys()
         ProcessInfo.processInfo.disableAutomaticTermination("Hibernate Control background service")
         ProcessInfo.processInfo.disableSuddenTermination()
         NSLog("Hibernate Control: background service started")
     }
 
     private func stopBackgroundService() {
-        hotKeyManager?.apply(binding: HotKeyBinding(keyCode: 0, modifierFlags: 0))
+        hotKeyManager?.unregisterAll()
         removeStatusItem()
         ProcessInfo.processInfo.enableAutomaticTermination("Hibernate Control background service")
         NSLog("Hibernate Control: background service stopped")
@@ -181,6 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         addMenuAction(menu, title: "Open Settings", action: #selector(openSettings))
         menu.addItem(.separator())
+        addMenuAction(menu, title: "Keep Awake", action: #selector(toggleKeepAwake))
+        addMenuAction(menu, title: "Screen & Keyboard Lock", action: #selector(toggleCleanMode))
         addMenuAction(menu, title: "Hibernate Now", action: #selector(hibernateNow))
         menu.addItem(.separator())
         addMenuAction(menu, title: "Quit", action: #selector(quit))
@@ -260,7 +303,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func hibernateNow() {
-        performHibernateIfEnabled()
+        SessionActions.hibernate()
+    }
+
+    @objc private func toggleKeepAwake() {
+        SessionActions.toggleKeepAwake()
+    }
+
+    @objc private func toggleCleanMode() {
+        SessionActions.toggleCleanMode()
     }
 
     @objc private func hideToMenuBar() {
@@ -272,17 +323,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
-    private func registerHotKey() {
+    private func registerHotKeys() {
         if hotKeyManager == nil {
-            hotKeyManager = HotKeyManager { [weak self] in
-                self?.performHibernateIfEnabled()
-            }
+            hotKeyManager = HotKeyManager()
         }
         let store = SettingsStore.shared
         if store.hibernateEnabled {
-            hotKeyManager?.apply(binding: store.hotKey)
+            hotKeyManager?.set(SessionHotKey.hibernate, binding: store.hotKey) {
+                SessionActions.hibernate()
+            }
         } else {
-            hotKeyManager?.apply(binding: HotKeyBinding(keyCode: 0, modifierFlags: 0))
+            hotKeyManager?.set(SessionHotKey.hibernate, binding: nil) {}
+        }
+        hotKeyManager?.set(SessionHotKey.keepAwake, binding: SessionHotKey.keepAwakeBinding) {
+            SessionActions.toggleKeepAwake()
+        }
+        hotKeyManager?.set(SessionHotKey.cleanMode, binding: SessionHotKey.cleanModeBinding) {
+            SessionActions.toggleCleanMode()
         }
 
         if settingsObserver == nil {
@@ -291,7 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                self?.registerHotKey()
+                self?.registerHotKeys()
             }
         }
     }
@@ -304,6 +361,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             self?.handleSystemWake()
+        }
+
+        powerOffObserver = workspace.addObserver(
+            forName: NSWorkspace.willPowerOffNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.systemPoweringOff = true
+            NSLog("Hibernate Control: system powering off")
         }
 
         becomeActiveObserver = NotificationCenter.default.addObserver(
@@ -326,6 +392,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func handleSystemWake() {
         NSLog("Hibernate Control: system wake detected")
         resetSettingsWindow()
+        if SettingsStore.shared.restoreAfterWake {
+            if PowerStateMonitor.currentHibernateMode() == 25 || PowerStateMonitor.isSleepDisabled() {
+                NSLog("Hibernate Control: restoring normal sleep after wake")
+                PowerSettingsRunner.restoreNormalSleepAfterWake()
+            }
+        }
+        if SettingsStore.shared.keepAwakeActive {
+            KeepAwakeController.shared.enable(persist: false)
+        }
         guard BackgroundAgentManager.isBackgroundServiceActive() else { return }
 
         rewireStatusItemButton()
@@ -339,14 +414,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         wakeRewireWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
-    }
-
-    private func performHibernateIfEnabled() {
-        let store = SettingsStore.shared
-        guard store.hibernateEnabled else { return }
-        HibernateRunner.trigger(
-            restoreAfterWake: store.restoreAfterWake,
-            ejectDrives: store.ejectDrivesBeforeHibernate
-        )
     }
 }
