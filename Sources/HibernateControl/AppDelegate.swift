@@ -339,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             SessionActions.toggleKeepAwake()
         }
         hotKeyManager?.set(SessionHotKey.cleanMode, binding: SessionHotKey.cleanModeBinding) {
+            // Backup unlock path if the event tap is disabled and keys pass through.
             SessionActions.toggleCleanMode()
         }
 

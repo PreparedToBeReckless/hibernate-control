@@ -190,6 +190,10 @@ enum SessionActions {
     }
 
     static func toggleKeepAwake() {
+        if CleanModeController.shared.isActive {
+            NSLog("Hibernate Control: keep-awake stays unchanged while screen lock is active")
+            return
+        }
         KeepAwakeController.shared.toggle()
     }
 

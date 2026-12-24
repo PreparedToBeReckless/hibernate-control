@@ -6,7 +6,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Keep the Mac awake for long encodes, lock the screen, keyboard, and trackpad, or hibernate on demand. Close this window and the app stays in the menu bar.")
+                Text("Keep the Mac awake for long encodes, cover the screen and lock keyboard plus trackpad, or hibernate on demand. Close this window and the app stays in the menu bar.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -30,7 +30,7 @@ struct SettingsView: View {
                 GlowActionButton(
                     title: "Screen & Keyboard Lock",
                     subtitle: store.cleanModeActive
-                        ? "On — press Control + Option + Command + ] to unlock"
+                        ? "On — black screen, press Control + Option + Command + ] to unlock"
                         : "Off — Control + Option + Command + ]",
                     systemImage: store.cleanModeActive ? "lock.fill" : "lock.open",
                     isActive: store.cleanModeActive,
@@ -39,6 +39,11 @@ struct SettingsView: View {
                 )
 
                 Text(store.cleanModeStatus)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Screen Lock works with Keep Awake. Keep Awake can stay on during a lock, and unlocking does not turn it off.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -23,6 +23,10 @@ final class KeepAwakeController: ObservableObject {
     }
 
     func toggle() {
+        if CleanModeController.shared.isActive {
+            NSLog("Hibernate Control: ignoring keep-awake toggle while screen lock is active")
+            return
+        }
         if isActive {
             disable(persist: true, completion: nil)
         } else {
