@@ -25,6 +25,7 @@ final class CleanModeController: ObservableObject {
     private var liveFlags: CGEventFlags = []
     private var displaysShouldStayAsleep = false
     private var pendingResleep: DispatchWorkItem?
+    private let resleepDelay: TimeInterval = 7.0
 
     private init() {}
 
@@ -59,11 +60,12 @@ final class CleanModeController: ObservableObject {
             return
         }
 
-        showBlackout(showHint: true)
-        hideCursor()
         isActive = true
         displaysShouldStayAsleep = true
+        showBlackout(showHint: true)
+        hideCursor()
         sleepDisplays()
+        scheduleResleepIfLocked()
         statusText = "Locked — press Control + Option + Command + ] to unlock"
         startWatchdog()
         SettingsModel.shared.refreshSessionButtons()
@@ -217,7 +219,9 @@ final class CleanModeController: ObservableObject {
 
     private func startWatchdog() {
         stopWatchdog()
-        watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // Light check only: keep the input tap and black cover alive.
+        // Display sleep is scheduled separately so this timer never hammers pmset.
+        watchdog = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.watchdogTick()
         }
         if let watchdog {
@@ -263,7 +267,9 @@ final class CleanModeController: ObservableObject {
         for window in blackoutWindows where !window.isVisible {
             window.orderFrontRegardless()
         }
-        resleepDisplaysIfLocked()
+        if displaysShouldStayAsleep, !unlockLatched, displaysAreAwake() {
+            scheduleResleepIfLocked()
+        }
     }
 
     private func handleDisplayWake() {
@@ -275,25 +281,26 @@ final class CleanModeController: ObservableObject {
     }
 
     private func scheduleResleepIfLocked() {
-        pendingResleep?.cancel()
+        guard isActive, displaysShouldStayAsleep, !unlockLatched else { return }
+        if pendingResleep != nil { return }
         let work = DispatchWorkItem { [weak self] in
-            self?.resleepDisplaysIfLocked()
+            guard let self else { return }
+            self.pendingResleep = nil
+            self.resleepDisplaysIfLocked()
+            if self.isActive, self.displaysShouldStayAsleep, !self.unlockLatched, self.displaysAreAwake() {
+                self.scheduleResleepIfLocked()
+            }
         }
         pendingResleep = work
-        // Give the unlock shortcut time to finish before sleeping the display again.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        // Leave the black cover up, then sleep the panel after a short pause.
+        // The delay also leaves the unlock shortcut a clear window.
+        DispatchQueue.main.asyncAfter(deadline: .now() + resleepDelay, execute: work)
     }
 
     private func resleepDisplaysIfLocked() {
         guard isActive, displaysShouldStayAsleep, !unlockLatched, displaysAreAwake() else { return }
-        if unlockModifiersAreDown() { return }
         NSLog("Hibernate Control: display woke while locked, sleeping it again")
         sleepDisplays()
-    }
-
-    private func unlockModifiersAreDown() -> Bool {
-        let flags = currentModifierFlags()
-        return flags.contains(.maskControl) && flags.contains(.maskAlternate) && flags.contains(.maskCommand)
     }
 
     private func currentModifierFlags() -> CGEventFlags {
@@ -305,8 +312,12 @@ final class CleanModeController: ObservableObject {
     private func displaysAreAwake() -> Bool {
         var count: UInt32 = 0
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
-        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return false }
-        if count == 0 { return false }
+        // Online displays stay listed while the panel is asleep; the active
+        // list can drop to zero and hide a wake that already lit the screen.
+        let listError = CGGetOnlineDisplayList(16, &ids, &count)
+        if listError != .success || count == 0 {
+            guard CGGetActiveDisplayList(16, &ids, &count) == .success, count > 0 else { return false }
+        }
         for index in 0..<Int(count) {
             if CGDisplayIsAsleep(ids[index]) == 0 {
                 return true
@@ -435,6 +446,13 @@ final class CleanModeController: ObservableObject {
                 }
             }
             return nil
+        }
+
+        // Trackpad and keyboard HID can wake the panel even though the tap
+        // swallows the events. Queue a delayed sleep instead of fighting wake
+        // on every movement.
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduleResleepIfLocked()
         }
 
         return nil
