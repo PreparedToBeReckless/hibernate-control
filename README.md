@@ -49,7 +49,7 @@ These three sit in a row on the keyboard:
 | **Hibernate** | Control + Option + Command + `\` |
 | **Screen & Keyboard Lock** on/off | Control + Option + Command + `]` |
 
-While Screen & Keyboard Lock is on, the black cover stays up so the desktop and running work cannot be seen. If a display wakes while the lock is still on, Hibernate Control puts it back to sleep. Control + Option + Command + `]` unlocks and wakes the display. Keep Awake can stay on during a lock so encodes keep running.
+While Screen & Keyboard Lock is on, the black cover stays up so the desktop and running work cannot be seen. If a display wakes while the lock is still on, Hibernate Control puts it back to sleep. Control + Option + Command + `]` unlocks and wakes the display, even if the display was asleep. Keep Awake can stay on during a lock so encodes keep running.
 
 Hibernate automatically turns Keep Awake and Screen & Keyboard Lock off first, then waits until sleep is allowed again. After reboot, hibernate, or wake, Keep Awake stays off until you turn it on again, and sleep settings return to normal.
 
@@ -124,7 +124,7 @@ Wait ~30 seconds after login, or open Settings once and close it. The app re-reg
 Grant Accessibility access, then quit and reopen Hibernate Control. If the switch already looks on, turn it off and back on. macOS ties that permission to the app signature, so an older grant can stay visible after an update.
 
 **Unlock shortcut**  
-While locked, press Control + Option + Command + `]`. The black cover lifts, the display wakes if it was asleep, and input returns. Keep Awake stays in whatever state it was in. If the app is force-quit, the lock lifts with it.
+While locked, press Control + Option + Command + `]`. Hold Control, Option, and Command, then press `]`. The black cover lifts, the display wakes if it was asleep, and input returns. Keep Awake stays in whatever state it was in. If the app is force-quit, the lock lifts with it.
 
 **Keep Awake stays on after reboot**  
 Keep Awake is meant for the current session. After reboot, hibernate, or wake, it turns itself off and sleep returns to normal until you turn Keep Awake on again.

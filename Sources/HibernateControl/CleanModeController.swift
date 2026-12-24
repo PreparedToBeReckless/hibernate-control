@@ -24,6 +24,7 @@ final class CleanModeController: ObservableObject {
     private var unlockLatched = false
     private var liveFlags: CGEventFlags = []
     private var displaysShouldStayAsleep = false
+    private var pendingResleep: DispatchWorkItem?
 
     private init() {}
 
@@ -73,6 +74,8 @@ final class CleanModeController: ObservableObject {
         guard isActive || eventTap != nil || !blackoutWindows.isEmpty else { return }
         unlockLatched = false
         displaysShouldStayAsleep = false
+        pendingResleep?.cancel()
+        pendingResleep = nil
         stopWatchdog()
         hintClearWork?.cancel()
         hintClearWork = nil
@@ -173,7 +176,7 @@ final class CleanModeController: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
         }
 
-        resleepDisplaysIfLocked()
+        scheduleResleepIfLocked()
     }
 
     private func hideBlackout() {
@@ -264,15 +267,39 @@ final class CleanModeController: ObservableObject {
     }
 
     private func handleDisplayWake() {
-        guard isActive else { return }
-        showBlackout(showHint: false)
-        resleepDisplaysIfLocked()
+        guard isActive, displaysShouldStayAsleep, !unlockLatched else { return }
+        for window in blackoutWindows {
+            window.orderFrontRegardless()
+        }
+        scheduleResleepIfLocked()
+    }
+
+    private func scheduleResleepIfLocked() {
+        pendingResleep?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.resleepDisplaysIfLocked()
+        }
+        pendingResleep = work
+        // Give the unlock shortcut time to finish before sleeping the display again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     private func resleepDisplaysIfLocked() {
-        guard isActive, displaysShouldStayAsleep, displaysAreAwake() else { return }
+        guard isActive, displaysShouldStayAsleep, !unlockLatched, displaysAreAwake() else { return }
+        if unlockModifiersAreDown() { return }
         NSLog("Hibernate Control: display woke while locked, sleeping it again")
         sleepDisplays()
+    }
+
+    private func unlockModifiersAreDown() -> Bool {
+        let flags = currentModifierFlags()
+        return flags.contains(.maskControl) && flags.contains(.maskAlternate) && flags.contains(.maskCommand)
+    }
+
+    private func currentModifierFlags() -> CGEventFlags {
+        liveFlags
+            .union(CGEventSource.flagsState(.hidSystemState))
+            .union(CGEventSource.flagsState(.combinedSessionState))
     }
 
     private func displaysAreAwake() -> Bool {
@@ -390,13 +417,19 @@ final class CleanModeController: ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
-        if type == .flagsChanged || type == .keyDown || type == .keyUp {
+        // Only flagsChanged carries the live modifier state. keyDown for ]
+        // often arrives with empty flags, and overwriting liveFlags here
+        // made Control+Option+Command+] impossible to recognize.
+        if type == .flagsChanged {
             liveFlags = event.flags
         }
 
         if (type == .keyDown || type == .keyUp), isUnlockHotKey(event) {
             if type == .keyDown, !unlockLatched {
                 unlockLatched = true
+                displaysShouldStayAsleep = false
+                pendingResleep?.cancel()
+                pendingResleep = nil
                 DispatchQueue.main.async { [weak self] in
                     self?.stop()
                 }
@@ -411,7 +444,7 @@ final class CleanModeController: ObservableObject {
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         guard keyCode == 30 else { return false }
 
-        let flags = event.flags.union(liveFlags)
+        let flags = event.flags.union(currentModifierFlags())
         let control = flags.contains(.maskControl)
         let option = flags.contains(.maskAlternate)
         let command = flags.contains(.maskCommand)
