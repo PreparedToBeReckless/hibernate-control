@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Darwin
 import Foundation
+import IOKit.ps
 
 final class KeepAwakeController: ObservableObject {
     static let shared = KeepAwakeController()
@@ -12,6 +13,8 @@ final class KeepAwakeController: ObservableObject {
     private var caffeinateProcess: Process?
     private var watchdog: Timer?
     private var releasingForHibernate = false
+    private var lowBatteryHibernateStarted = false
+    static let lowBatteryHibernatePercent = 10
 
     private init() {}
 
@@ -73,8 +76,10 @@ final class KeepAwakeController: ObservableObject {
                         SettingsStore.shared.keepAwakeActive = true
                     }
                     SettingsStore.shared.keepAwakeBootTime = PowerStateMonitor.bootTime()
+                    self.lowBatteryHibernateStarted = false
                     self.startWatchdog()
                     NSLog("Hibernate Control: keep-awake enabled")
+                    self.checkLowBatteryHibernate()
                 } else {
                     self.stopCaffeinate()
                     self.isActive = false
@@ -199,6 +204,16 @@ final class KeepAwakeController: ObservableObject {
 
     private func watchdogTick() {
         guard isActive, !releasingForHibernate else { return }
+        if lowBatteryHibernateStarted {
+            if !PowerStateMonitor.batterySnapshot().onBattery {
+                NSLog("Hibernate Control: AC power restored, cancelling low-battery hibernate")
+                HibernateRunner.cancelPending()
+                HibernateProgressController.shared.cancel()
+                lowBatteryHibernateStarted = false
+                enable(persist: true)
+            }
+            return
+        }
         if caffeinateProcess?.isRunning != true {
             NSLog("Hibernate Control: caffeinate died, restarting")
             startCaffeinate()
@@ -207,6 +222,21 @@ final class KeepAwakeController: ObservableObject {
             NSLog("Hibernate Control: SleepDisabled cleared unexpectedly, restoring")
             PowerSettingsRunner.setSleepDisabled(true, completion: nil)
         }
+        checkLowBatteryHibernate()
+    }
+
+    private func checkLowBatteryHibernate() {
+        guard isActive, !releasingForHibernate, !lowBatteryHibernateStarted else { return }
+        let battery = PowerStateMonitor.batterySnapshot()
+        guard battery.onBattery, let percent = battery.percent, percent <= Self.lowBatteryHibernatePercent else {
+            return
+        }
+
+        lowBatteryHibernateStarted = true
+        statusText = "Battery at \(percent)% — hibernating to preserve memory"
+        SettingsModel.shared.refreshSessionButtons()
+        NSLog("Hibernate Control: battery at \(percent)% on battery power, hibernating to preserve memory")
+        SessionActions.hibernate(force: true)
     }
 }
 
@@ -262,5 +292,60 @@ enum PowerStateMonitor {
         let result = sysctlbyname("kern.boottime", &boottime, &size, nil, 0)
         guard result == 0 else { return 0 }
         return Int(boottime.tv_sec)
+    }
+
+    struct BatterySnapshot {
+        var onBattery: Bool
+        var percent: Int?
+    }
+
+    static func batterySnapshot() -> BatterySnapshot {
+        if let snapshot = iokitBatterySnapshot() {
+            return snapshot
+        }
+        return pmsetBatterySnapshot()
+    }
+
+    private static func iokitBatterySnapshot() -> BatterySnapshot? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return nil }
+
+        var onBattery = false
+        if let providing = IOPSGetProvidingPowerSourceType(info)?.takeRetainedValue() {
+            onBattery = (providing as NSString) as String == (kIOPSBatteryPowerValue as NSString) as String
+        }
+
+        var percent: Int?
+        if let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+            for source in list {
+                guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] else {
+                    continue
+                }
+                let type = description[kIOPSTypeKey] as? String
+                guard type == (kIOPSInternalBatteryType as NSString) as String else { continue }
+                if let current = description[kIOPSCurrentCapacityKey] as? Int,
+                   let max = description[kIOPSMaxCapacityKey] as? Int,
+                   max > 0 {
+                    percent = Int((Double(current) / Double(max) * 100.0).rounded())
+                }
+                if let state = description[kIOPSPowerSourceStateKey] as? String {
+                    onBattery = state == (kIOPSBatteryPowerValue as NSString) as String
+                }
+            }
+        }
+
+        if percent == nil {
+            return nil
+        }
+        return BatterySnapshot(onBattery: onBattery, percent: percent)
+    }
+
+    private static func pmsetBatterySnapshot() -> BatterySnapshot {
+        let output = pmsetOutput(["-g", "batt"])
+        let onBattery = output.localizedCaseInsensitiveContains("Battery Power")
+        var percent: Int?
+        if let match = output.range(of: #"(\d+)%"#, options: .regularExpression) {
+            percent = Int(output[match].dropLast())
+        }
+        return BatterySnapshot(onBattery: onBattery, percent: percent)
     }
 }

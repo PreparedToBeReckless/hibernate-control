@@ -27,6 +27,11 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Text("If Keep Awake is on and the laptop is on battery, it hibernates at 10% battery no matter the other settings. This saves the current memory state so you can plug in power and resume.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 GlowActionButton(
                     title: "Screen & Keyboard Lock",
                     subtitle: store.cleanModeActive

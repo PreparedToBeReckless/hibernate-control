@@ -6,7 +6,7 @@ A native macOS menu bar app for **deep hibernate**, **lid-closed keep-awake**, a
 
 ## What it does
 
-- **Keep Awake** — large glowing button that holds the Mac awake with `caffeinate -ims` and disables lid-close sleep, so encodes keep running with the lid open or closed
+- **Keep Awake** — large glowing button that holds the Mac awake with `caffeinate -ims` and disables lid-close sleep, so encodes keep running with the lid open or closed. On battery, Keep Awake hibernates at 10% so memory is saved and you can plug in
 - **Screen & Keyboard Lock** — covers every display with a black screen, and if a display wakes while the lock is still on it goes back to sleep
 - **Hibernate now** via global keyboard shortcut or menu bar
 - **Normal lid-close sleep** stays separate when Keep Awake is off (optional restore to `hibernatemode 3` after wake)
@@ -31,7 +31,7 @@ Screen & Keyboard Lock also needs **Accessibility** permission: System Settings 
 
 | Option | Description |
 |--------|-------------|
-| **Keep Awake** | Holds `caffeinate -ims` and `pmset disablesleep 1` so the Mac stays awake, including with the lid closed. Turns itself off after reboot, hibernate, or wake so sleep returns to normal |
+| **Keep Awake** | Holds `caffeinate -ims` and `pmset disablesleep 1` so the Mac stays awake, including with the lid closed. Turns itself off after reboot, hibernate, or wake so sleep returns to normal. On battery, it hibernates at 10% even if hibernate is otherwise turned off |
 | **Screen & Keyboard Lock** | Puts a black cover over every display so other apps cannot be seen. If a display wakes while the lock is still on, it goes back to sleep. Works with Keep Awake: the Mac stays awake, and unlocking does not turn Keep Awake off |
 | **Enable hibernate** | Master on/off for the hibernate shortcut and Hibernate Now |
 | **Restore normal sleep after wake** | Returns to `hibernatemode 3` after shortcut hibernate so lid-close stays standard sleep |
@@ -52,6 +52,8 @@ These three sit in a row on the keyboard:
 While Screen & Keyboard Lock is on, the black cover stays up so the desktop and running work cannot be seen. If a display wakes while the lock is still on, Hibernate Control puts it back to sleep. Control + Option + Command + `]` unlocks and wakes the display. Keep Awake can stay on during a lock so encodes keep running.
 
 Hibernate automatically turns Keep Awake and Screen & Keyboard Lock off first, then waits until sleep is allowed again. After reboot, hibernate, or wake, Keep Awake stays off until you turn it on again, and sleep settings return to normal.
+
+If Keep Awake is on and the laptop is running on battery, Hibernate Control hibernates at 10% battery regardless of the Enable hibernate setting. That writes memory to disk so you can plug in power and resume.
 
 ### Window & service controls
 

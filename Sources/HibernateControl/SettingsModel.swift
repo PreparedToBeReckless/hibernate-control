@@ -177,9 +177,9 @@ final class SettingsModel: ObservableObject {
 }
 
 enum SessionActions {
-    static func hibernate() {
+    static func hibernate(force: Bool = false) {
         let store = SettingsStore.shared
-        guard store.hibernateEnabled else { return }
+        guard force || store.hibernateEnabled else { return }
         CleanModeController.shared.stop()
         KeepAwakeController.shared.releaseForHibernate {
             HibernateRunner.trigger(
