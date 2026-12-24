@@ -15,6 +15,9 @@ final class CleanModeController: ObservableObject {
     private var displayTimer: Timer?
     private var hintPanel: NSPanel?
     private var idleAssertion: Process?
+    private var screenWakeObserver: NSObjectProtocol?
+    private var cursorHidden = false
+    private var displaysShouldStayAsleep = false
 
     private init() {}
 
@@ -29,9 +32,9 @@ final class CleanModeController: ObservableObject {
     func start() {
         guard !isActive else { return }
 
-        if !AXIsProcessTrusted() {
-            needsAccessibility = true
-            statusText = "Allow Accessibility access, then try again"
+        refreshTrust()
+        if needsAccessibility {
+            statusText = "Allow Hibernate Control in Accessibility, then quit and reopen the app"
             promptForAccessibility()
             SettingsModel.shared.refreshSessionButtons()
             return
@@ -43,11 +46,12 @@ final class CleanModeController: ObservableObject {
         guard installEventTap() else {
             stopIdleAssertion()
             hideHint()
-            statusText = "Could not lock the keyboard"
+            statusText = "Could not lock the keyboard and trackpad"
             SettingsModel.shared.refreshSessionButtons()
             return
         }
 
+        hideCursor()
         isActive = true
         statusText = "Locked — press Control + Option + Command + ] to unlock"
         startDisplayWatch()
@@ -57,10 +61,12 @@ final class CleanModeController: ObservableObject {
 
     func stop() {
         guard isActive || eventTap != nil || hintPanel != nil else { return }
+        displaysShouldStayAsleep = false
         stopDisplayWatch()
         removeEventTap()
         stopIdleAssertion()
         hideHint()
+        showCursor()
         wakeDisplay()
         isActive = false
         statusText = "Screen and keyboard are unlocked"
@@ -70,6 +76,15 @@ final class CleanModeController: ObservableObject {
 
     func prepareForTermination() {
         stop()
+    }
+
+    func refreshTrust() {
+        let trusted = AXIsProcessTrusted()
+        needsAccessibility = !trusted
+        if trusted, !isActive, statusText.contains("Accessibility") {
+            statusText = "Screen and keyboard are unlocked"
+        }
+        SettingsModel.shared.refreshSessionButtons()
     }
 
     private func promptForAccessibility() {
@@ -94,7 +109,7 @@ final class CleanModeController: ObservableObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.ignoresMouseEvents = true
 
-        let label = NSTextField(wrappingLabelWithString: "Screen and keyboard locked\nPress Control + Option + Command + ] to unlock")
+        let label = NSTextField(wrappingLabelWithString: "Screen, keyboard, and trackpad locked\nPress Control + Option + Command + ] to unlock")
         label.alignment = .center
         label.textColor = .white
         label.font = .boldSystemFont(ofSize: 20)
@@ -129,6 +144,7 @@ final class CleanModeController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
             guard let self, self.isActive || self.hintPanel != nil else { return }
             self.hideHint()
+            self.displaysShouldStayAsleep = true
             self.sleepDisplays()
         }
     }
@@ -158,23 +174,40 @@ final class CleanModeController: ObservableObject {
 
     private func startDisplayWatch() {
         stopDisplayWatch()
-        displayTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
-            guard let self, self.isActive else { return }
-            if self.displaysAreAwake() {
-                self.sleepDisplays()
-            }
-            if let tap = self.eventTap, !CGEvent.tapIsEnabled(tap: tap) {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
+        displayTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.keepDisplaysAsleepIfNeeded()
         }
         if let displayTimer {
             RunLoop.main.add(displayTimer, forMode: .common)
+        }
+
+        screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.keepDisplaysAsleepIfNeeded()
         }
     }
 
     private func stopDisplayWatch() {
         displayTimer?.invalidate()
         displayTimer = nil
+        if let screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(screenWakeObserver)
+            self.screenWakeObserver = nil
+        }
+    }
+
+    private func keepDisplaysAsleepIfNeeded() {
+        guard isActive else { return }
+        if let tap = eventTap, !CGEvent.tapIsEnabled(tap: tap) {
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+        if displaysShouldStayAsleep, displaysAreAwake() {
+            NSLog("Hibernate Control: display woke during lock, sleeping it again")
+            sleepDisplays()
+        }
     }
 
     private func displaysAreAwake() -> Bool {
@@ -187,6 +220,18 @@ final class CleanModeController: ObservableObject {
             }
         }
         return false
+    }
+
+    private func hideCursor() {
+        guard !cursorHidden else { return }
+        NSCursor.hide()
+        cursorHidden = true
+    }
+
+    private func showCursor() {
+        guard cursorHidden else { return }
+        NSCursor.unhide()
+        cursorHidden = false
     }
 
     private func startIdleAssertion() {
@@ -209,23 +254,6 @@ final class CleanModeController: ObservableObject {
 
     private func installEventTap() -> Bool {
         removeEventTap()
-        let mask =
-            (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.keyUp.rawValue) |
-            (1 << CGEventType.flagsChanged.rawValue) |
-            (1 << CGEventType.leftMouseDown.rawValue) |
-            (1 << CGEventType.leftMouseUp.rawValue) |
-            (1 << CGEventType.rightMouseDown.rawValue) |
-            (1 << CGEventType.rightMouseUp.rawValue) |
-            (1 << CGEventType.otherMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseUp.rawValue) |
-            (1 << CGEventType.mouseMoved.rawValue) |
-            (1 << CGEventType.leftMouseDragged.rawValue) |
-            (1 << CGEventType.rightMouseDragged.rawValue) |
-            (1 << CGEventType.scrollWheel.rawValue) |
-            (1 << CGEventType.tabletPointer.rawValue) |
-            (1 << CGEventType.tabletProximity.rawValue) |
-            (1 << 14)
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
@@ -238,11 +266,11 @@ final class CleanModeController: ObservableObject {
             tap: .cghidEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: CGEventMask(mask),
+            eventsOfInterest: CGEventMask.max,
             callback: callback,
             userInfo: userInfo
         ) else {
-            NSLog("Hibernate Control: failed to create keyboard lock event tap")
+            NSLog("Hibernate Control: failed to create input lock event tap")
             return false
         }
 
@@ -281,7 +309,30 @@ final class CleanModeController: ObservableObject {
             return nil
         }
 
+        // Trackpad contact can wake the panel even when the event is swallowed.
+        if displaysShouldStayAsleep, isPointerOrTouchEvent(type) {
+            DispatchQueue.main.async { [weak self] in
+                self?.keepDisplaysAsleepIfNeeded()
+            }
+        }
+
         return nil
+    }
+
+    private func isPointerOrTouchEvent(_ type: CGEventType) -> Bool {
+        switch type {
+        case .mouseMoved,
+             .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+             .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+             .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+             .scrollWheel,
+             .tabletPointer, .tabletProximity:
+            return true
+        default:
+            // Gesture / touch / system-defined HID events used by the trackpad.
+            let raw = type.rawValue
+            return raw == 14 || (raw >= 18 && raw <= 37)
+        }
     }
 
     private func isUnlockHotKey(_ event: CGEvent) -> Bool {

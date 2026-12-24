@@ -90,6 +90,14 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Ad-hoc linker signatures pin Accessibility to one cdhash. A stable
+# identifier requirement lets TCC keep the grant across rebuilds.
+codesign --force --sign - --identifier com.hibernatecontrol.helper \
+  "$APP_BUNDLE/Contents/Library/LaunchServices/HibernateHelper"
+codesign --force --sign - --identifier com.hibernatecontrol.app \
+  --requirements '=designated => identifier "com.hibernatecontrol.app"' \
+  "$APP_BUNDLE"
+
 ARCHIVE_PATH="$RELEASES_DIR/$APP_NAME-$VERSION.app"
 rm -rf "$ARCHIVE_PATH"
 cp -R "$APP_BUNDLE" "$ARCHIVE_PATH"

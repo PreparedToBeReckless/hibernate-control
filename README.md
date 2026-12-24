@@ -7,7 +7,7 @@ A native macOS menu bar app for **deep hibernate**, **lid-closed keep-awake**, a
 ## What it does
 
 - **Keep Awake** — large glowing button that holds the Mac awake with `caffeinate -ims` and disables lid-close sleep, so encodes keep running with the lid open or closed
-- **Screen & Keyboard Lock** — turns the displays off and blocks keyboard/trackpad input until the unlock shortcut
+- **Screen & Keyboard Lock** — turns the displays off and blocks keyboard and trackpad input until the unlock shortcut. Trackpad contact cannot wake the screen while locked.
 - **Hibernate now** via global keyboard shortcut or menu bar
 - **Normal lid-close sleep** stays separate when Keep Awake is off (optional restore to `hibernatemode 3` after wake)
 - **One-time password** to install a privileged helper — no password on every power change after that
@@ -32,7 +32,7 @@ Screen & Keyboard Lock also needs **Accessibility** permission: System Settings 
 | Option | Description |
 |--------|-------------|
 | **Keep Awake** | Holds `caffeinate -ims` and `pmset disablesleep 1` so the Mac stays awake, including with the lid closed |
-| **Screen & Keyboard Lock** | Sleeps the displays and locks input. Encoding continues. Unlock with the same shortcut |
+| **Screen & Keyboard Lock** | Sleeps the displays and locks keyboard and trackpad. The screen stays off until the unlock shortcut. Encoding continues. |
 | **Enable hibernate** | Master on/off for the hibernate shortcut and Hibernate Now |
 | **Restore normal sleep after wake** | Returns to `hibernatemode 3` after shortcut hibernate so lid-close stays standard sleep |
 | **Eject external drives** | Safely ejects USB, Thunderbolt, and SD volumes before hibernating |
@@ -117,7 +117,7 @@ Wait ~30 seconds after login, or open Settings once and close it. The app re-reg
 `caffeinate` alone cannot block lid-close sleep. Hibernate Control also sets `SleepDisabled` through the privileged helper. Check Settings for helper status.
 
 **Screen & Keyboard Lock does nothing**  
-Grant Accessibility access, then quit and reopen Hibernate Control. Unlock with Control + Option + Command + `]`.
+Grant Accessibility access, then quit and reopen Hibernate Control. If the switch already looks on, turn it off and back on. macOS ties that permission to the app signature, so an older grant can stay visible after an update. While locked, only Control + Option + Command + `]` works. Trackpad contact will not wake the screen.
 
 **Second hibernate only sleeps (not full hibernate)**  
 macOS enforces a cooldown after wake before another full hibernate will stick. On battery this is about **2 minutes** (`hibernate user wake`); on AC it is shorter (`acwakelinger`). The countdown popup waits for this automatically — let it finish, or cancel and retry later.

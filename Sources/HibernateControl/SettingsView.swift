@@ -6,7 +6,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Keep the Mac awake for long encodes, lock the screen and keyboard for cleaning, or hibernate on demand. Close this window and the app stays in the menu bar.")
+                Text("Keep the Mac awake for long encodes, lock the screen, keyboard, and trackpad, or hibernate on demand. Close this window and the app stays in the menu bar.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -44,7 +44,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if store.cleanModeNeedsAccessibility {
-                    Text("Keyboard lock needs Accessibility permission for Hibernate Control. After allowing it, quit and reopen the app if the lock still does not start.")
+                    Text("Open System Settings → Privacy & Security → Accessibility and turn on Hibernate Control. If the switch is already on, turn it off and back on. If it is missing, click + and choose /Applications/Hibernate Control.app. Then quit and reopen the app.")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)

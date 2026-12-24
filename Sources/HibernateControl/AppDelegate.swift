@@ -378,6 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             self?.hotKeyManager?.reregister()
+            CleanModeController.shared.refreshTrust()
         }
 
         screenUnlockObserver = DistributedNotificationCenter.default().addObserver(
