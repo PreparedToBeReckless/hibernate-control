@@ -394,15 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func handleSystemWake() {
         NSLog("Hibernate Control: system wake detected")
         resetSettingsWindow()
-        if SettingsStore.shared.restoreAfterWake {
-            if PowerStateMonitor.currentHibernateMode() == 25 || PowerStateMonitor.isSleepDisabled() {
-                NSLog("Hibernate Control: restoring normal sleep after wake")
-                PowerSettingsRunner.restoreNormalSleepAfterWake()
-            }
-        }
-        if SettingsStore.shared.keepAwakeActive {
-            KeepAwakeController.shared.enable(persist: false)
-        }
+        CleanModeController.shared.stop()
+        KeepAwakeController.shared.releaseAfterPowerTransition(reason: "wake")
         guard BackgroundAgentManager.isBackgroundServiceActive() else { return }
 
         rewireStatusItemButton()

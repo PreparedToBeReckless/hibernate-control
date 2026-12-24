@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import Foundation
 
 final class KeepAwakeController: ObservableObject {
@@ -15,10 +16,34 @@ final class KeepAwakeController: ObservableObject {
     private init() {}
 
     func restorePersistedState() {
+        let currentBoot = PowerStateMonitor.bootTime()
+        let storedBoot = SettingsStore.shared.keepAwakeBootTime
+        let startedAfterReboot = storedBoot != 0 && storedBoot != currentBoot
+
+        if startedAfterReboot {
+            NSLog("Hibernate Control: reboot detected, leaving Keep Awake off")
+            releaseAfterPowerTransition(reason: "reboot")
+            return
+        }
+
         if SettingsStore.shared.keepAwakeActive {
+            if storedBoot == 0 {
+                SettingsStore.shared.keepAwakeBootTime = currentBoot
+            }
             enable(persist: false)
         } else if SettingsStore.shared.sleepDisabledByApp {
             disable(persist: false, completion: nil)
+        }
+    }
+
+    func releaseAfterPowerTransition(reason: String) {
+        NSLog("Hibernate Control: restoring normal power state after \(reason)")
+        SettingsStore.shared.keepAwakeActive = false
+        SettingsStore.shared.keepAwakeBootTime = 0
+        disable(persist: true) {
+            if SettingsStore.shared.restoreAfterWake {
+                PowerSettingsRunner.restoreNormalSleepAfterWake()
+            }
         }
     }
 
@@ -47,6 +72,7 @@ final class KeepAwakeController: ObservableObject {
                     if persist {
                         SettingsStore.shared.keepAwakeActive = true
                     }
+                    SettingsStore.shared.keepAwakeBootTime = PowerStateMonitor.bootTime()
                     self.startWatchdog()
                     NSLog("Hibernate Control: keep-awake enabled")
                 } else {
@@ -75,6 +101,7 @@ final class KeepAwakeController: ObservableObject {
                     : "Keep-awake stopped, but sleep restore failed"
                 if persist {
                     SettingsStore.shared.keepAwakeActive = false
+                    SettingsStore.shared.keepAwakeBootTime = 0
                 }
                 SettingsModel.shared.refreshSessionButtons()
                 NSLog("Hibernate Control: keep-awake disabled (sleep restore \(success))")
@@ -227,5 +254,13 @@ enum PowerStateMonitor {
         let output = pmsetOutput(["-g", "assertions"])
         return output.localizedCaseInsensitiveContains("caffeinate")
             || output.contains("Hibernate Control keep-awake")
+    }
+
+    static func bootTime() -> Int {
+        var boottime = timeval()
+        var size = MemoryLayout<timeval>.stride
+        let result = sysctlbyname("kern.boottime", &boottime, &size, nil, 0)
+        guard result == 0 else { return 0 }
+        return Int(boottime.tv_sec)
     }
 }

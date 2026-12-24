@@ -29,6 +29,7 @@ final class SettingsStore {
         static let allowTermination = "allowTermination"
         static let keepAwakeActive = "keepAwakeActive"
         static let sleepDisabledByApp = "sleepDisabledByApp"
+        static let keepAwakeBootTime = "keepAwakeBootTime"
     }
 
     func setAllowTermination(_ allowed: Bool) {
@@ -100,6 +101,11 @@ final class SettingsStore {
     var sleepDisabledByApp: Bool {
         get { defaults.bool(forKey: Keys.sleepDisabledByApp) }
         set { defaults.set(newValue, forKey: Keys.sleepDisabledByApp) }
+    }
+
+    var keepAwakeBootTime: Int {
+        get { defaults.integer(forKey: Keys.keepAwakeBootTime) }
+        set { defaults.set(newValue, forKey: Keys.keepAwakeBootTime) }
     }
 
     var backgroundServiceActive: Bool {

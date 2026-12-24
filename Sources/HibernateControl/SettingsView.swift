@@ -30,7 +30,7 @@ struct SettingsView: View {
                 GlowActionButton(
                     title: "Screen & Keyboard Lock",
                     subtitle: store.cleanModeActive
-                        ? "On — screen off, press Control + Option + Command + ] to unlock"
+                        ? "On — black screen, press Control + Option + Command + ] to unlock"
                         : "Off — Control + Option + Command + ]",
                     systemImage: store.cleanModeActive ? "lock.fill" : "lock.open",
                     isActive: store.cleanModeActive,
