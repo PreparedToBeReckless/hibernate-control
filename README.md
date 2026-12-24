@@ -7,7 +7,7 @@ A native macOS menu bar app for **deep hibernate**, **lid-closed keep-awake**, a
 ## What it does
 
 - **Keep Awake** — large glowing button that holds the Mac awake with `caffeinate -ims` and disables lid-close sleep, so encodes keep running with the lid open or closed
-- **Screen & Keyboard Lock** — covers every display with a black screen and blocks keyboard and trackpad input until the unlock shortcut
+- **Screen & Keyboard Lock** — covers every display with a black screen, turns the displays off, and blocks keyboard and trackpad input until the unlock shortcut
 - **Hibernate now** via global keyboard shortcut or menu bar
 - **Normal lid-close sleep** stays separate when Keep Awake is off (optional restore to `hibernatemode 3` after wake)
 - **One-time password** to install a privileged helper — no password on every power change after that
@@ -32,7 +32,7 @@ Screen & Keyboard Lock also needs **Accessibility** permission: System Settings 
 | Option | Description |
 |--------|-------------|
 | **Keep Awake** | Holds `caffeinate -ims` and `pmset disablesleep 1` so the Mac stays awake, including with the lid closed |
-| **Screen & Keyboard Lock** | Puts a black cover over every display and locks keyboard and trackpad. Works with Keep Awake: the Mac stays awake, the screen stays covered, and unlocking does not turn Keep Awake off |
+| **Screen & Keyboard Lock** | Puts a black cover over every display, turns the displays off, and locks keyboard and trackpad. Works with Keep Awake: the Mac stays awake, and unlocking does not turn Keep Awake off |
 | **Enable hibernate** | Master on/off for the hibernate shortcut and Hibernate Now |
 | **Restore normal sleep after wake** | Returns to `hibernatemode 3` after shortcut hibernate so lid-close stays standard sleep |
 | **Eject external drives** | Safely ejects USB, Thunderbolt, and SD volumes before hibernating |
@@ -49,7 +49,7 @@ These three sit in a row on the keyboard:
 | **Hibernate** | Control + Option + Command + `\` |
 | **Screen & Keyboard Lock** on/off | Control + Option + Command + `]` |
 
-While Screen & Keyboard Lock is on, that unlock shortcut is the only input that works. Keyboard and trackpad contact will not reveal the desktop. Keep Awake can stay on the whole time so encodes keep running.
+While Screen & Keyboard Lock is on, that unlock shortcut is the only input that works. The displays stay off, the trackpad cannot move the pointer, and keyboard or trackpad contact will not reveal the desktop. Keep Awake can stay on the whole time so encodes keep running.
 
 Hibernate automatically turns Keep Awake and Screen & Keyboard Lock off first, then waits until sleep is allowed again.
 
@@ -122,7 +122,7 @@ Wait ~30 seconds after login, or open Settings once and close it. The app re-reg
 Grant Accessibility access, then quit and reopen Hibernate Control. If the switch already looks on, turn it off and back on. macOS ties that permission to the app signature, so an older grant can stay visible after an update.
 
 **Unlock shortcut**  
-While locked, press Control + Option + Command + `]`. The black cover lifts and keyboard/trackpad input returns. Keep Awake stays in whatever state it was in. If the app is force-quit, the lock lifts with it.
+While locked, press Control + Option + Command + `]`. The displays turn back on, the black cover lifts, and keyboard/trackpad input returns. Keep Awake stays in whatever state it was in. If the app is force-quit, the lock lifts with it.
 
 **Second hibernate only sleeps (not full hibernate)**  
 macOS enforces a cooldown after wake before another full hibernate will stick. On battery this is about **2 minutes** (`hibernate user wake`); on AC it is shorter (`acwakelinger`). The countdown popup waits for this automatically — let it finish, or cancel and retry later.

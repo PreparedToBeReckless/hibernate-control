@@ -21,6 +21,9 @@ final class CleanModeController: ObservableObject {
     private var previousPresentationOptions: NSApplication.PresentationOptions = []
     private var unlockLatched = false
     private var liveFlags: CGEventFlags = []
+    private var displaysShouldStayAsleep = false
+    private var mouseDisconnected = false
+    private var screenWakeObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -57,7 +60,10 @@ final class CleanModeController: ObservableObject {
 
         showBlackout(showHint: true)
         hideCursor()
+        disconnectMouse()
         isActive = true
+        displaysShouldStayAsleep = true
+        sleepDisplays()
         statusText = "Locked — press Control + Option + Command + ] to unlock"
         startWatchdog()
         SettingsModel.shared.refreshSessionButtons()
@@ -67,12 +73,14 @@ final class CleanModeController: ObservableObject {
     func stop() {
         guard isActive || eventTap != nil || !blackoutWindows.isEmpty else { return }
         unlockLatched = false
+        displaysShouldStayAsleep = false
         stopWatchdog()
         hintClearWork?.cancel()
         hintClearWork = nil
         removeEventTap()
         stopIdleAssertion()
         hideBlackout()
+        reconnectMouse()
         showCursor()
         wakeDisplayIfNeeded()
         isActive = false
@@ -117,7 +125,7 @@ final class CleanModeController: ObservableObject {
             window.backgroundColor = .black
             window.isOpaque = true
             window.hasShadow = false
-            window.ignoresMouseEvents = true
+            window.ignoresMouseEvents = false
             window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.setFrame(screen.frame, display: true)
@@ -164,6 +172,10 @@ final class CleanModeController: ObservableObject {
             hintClearWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
         }
+
+        if displaysShouldStayAsleep {
+            sleepDisplays()
+        }
     }
 
     private func hideBlackout() {
@@ -184,6 +196,15 @@ final class CleanModeController: ObservableObject {
         blackoutWindows.removeAll()
     }
 
+    private func sleepDisplays() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = ["displaysleepnow"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
     private func wakeDisplayIfNeeded() {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
@@ -201,11 +222,22 @@ final class CleanModeController: ObservableObject {
         if let watchdog {
             RunLoop.main.add(watchdog, forMode: .common)
         }
+        screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.watchdogTick()
+        }
     }
 
     private func stopWatchdog() {
         watchdog?.invalidate()
         watchdog = nil
+        if let screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(screenWakeObserver)
+            self.screenWakeObserver = nil
+        }
     }
 
     private func watchdogTick() {
@@ -216,6 +248,36 @@ final class CleanModeController: ObservableObject {
         for window in blackoutWindows where !window.isVisible {
             window.orderFrontRegardless()
         }
+        if mouseDisconnected {
+            CGAssociateMouseAndMouseCursorPosition(0)
+        }
+        if displaysShouldStayAsleep, displaysAreAwake() {
+            sleepDisplays()
+        }
+    }
+
+    private func displaysAreAwake() -> Bool {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return false }
+        for index in 0..<Int(count) {
+            if CGDisplayIsAsleep(ids[index]) == 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func disconnectMouse() {
+        guard !mouseDisconnected else { return }
+        CGAssociateMouseAndMouseCursorPosition(0)
+        mouseDisconnected = true
+    }
+
+    private func reconnectMouse() {
+        guard mouseDisconnected else { return }
+        CGAssociateMouseAndMouseCursorPosition(1)
+        mouseDisconnected = false
     }
 
     private func hideCursor() {
@@ -270,8 +332,8 @@ final class CleanModeController: ObservableObject {
             (1 << CGEventType.tabletProximity.rawValue) |
             (1 << 14) | // system-defined / media / trackpad HID
             (1 << 18) | (1 << 19) | (1 << 20) | // rotate / begin / end gesture
-            (1 << 29) | (1 << 30) | (1 << 31) | (1 << 32) | (1 << 33) | (1 << 34) // gesture family
-            | (1 << 37)
+            (1 << 29) | (1 << 30) | (1 << 31) | (1 << 32) | (1 << 33) | (1 << 34) | // gesture family
+            (1 << 37)
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
